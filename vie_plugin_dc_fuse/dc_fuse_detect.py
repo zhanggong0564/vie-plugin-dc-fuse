@@ -19,42 +19,25 @@ class DCFuseDetector(TiledYoloInfer):
         nmsThreshold=0.5,
         task="det",
         *,
-        merged_classes: bool = False,
-        tiled_inference: bool = False,
-        tile_overlap: int = 200,
+        tile_overlap: int = 400,
         class_conf_thresholds: Mapping[str, float] | None = None,
         copper_max_aspect_ratio: float | None = None,
+        crossbeam_top_exclusion_ratio: float | None = None,
     ):
         super().__init__(
-            nc=10 if merged_classes else 12,
+            nc=10,
             runner=runner,
             confThreshold=confThreshold,
             nmsThreshold=nmsThreshold,
             task=task,
-            tiled_inference=tiled_inference,
+            tiled_inference=True,
             tile_overlap=tile_overlap,
         )
         self.id2name = {
-            0: "brass_plate_6",
-            1: "lower_crossbeam_screw_10",
-            2: "metal_piece_4",
-            3: "no_lower_crossbeam_screw_10",
-            4: "no_nut2",
-            5: "no_screw_1",
-            6: "no_small_screw_8",
-            7: "no_upper_crossbeam_screw_9",
-            8: "nut_2",
-            9: "screw_1",
-            10: "small_screw_8",
-            11: "upper_crossbeam_screw_9",
+            0: "brass_plate_6", 1: "crossbeam_screw", 2: "metal_piece_4",
+            3: "no_crossbeam_screw", 4: "no_nut2", 5: "no_screw_1",
+            6: "no_small_screw_8", 7: "nut_2", 8: "screw_1", 9: "small_screw_8",
         }
-
-        if merged_classes:
-            self.id2name = {
-                0: "brass_plate_6", 1: "crossbeam_screw", 2: "metal_piece_4",
-                3: "no_crossbeam_screw", 4: "no_nut2", 5: "no_screw_1",
-                6: "no_small_screw_8", 7: "nut_2", 8: "screw_1", 9: "small_screw_8",
-            }
 
         self.class_conf_thresholds = dict(class_conf_thresholds or {})
         unknown = self.class_conf_thresholds.keys() - self.id2name.values()
@@ -67,14 +50,20 @@ class DCFuseDetector(TiledYoloInfer):
             not isfinite(copper_max_aspect_ratio) or copper_max_aspect_ratio <= 0
         ):
             raise ValueError("copper maximum aspect ratio must be positive and finite")
+        if crossbeam_top_exclusion_ratio is not None and (
+            not isfinite(crossbeam_top_exclusion_ratio)
+            or not 0 <= crossbeam_top_exclusion_ratio <= 1
+        ):
+            raise ValueError("crossbeam top exclusion ratio must be finite and within [0, 1]")
         self.copper_max_aspect_ratio = copper_max_aspect_ratio
+        self.crossbeam_top_exclusion_ratio = crossbeam_top_exclusion_ratio
         self._class_thresholds = np.asarray([
             self.class_conf_thresholds.get(self.id2name[index], confThreshold)
             for index in range(self.nc)
-        ])
-        if tiled_inference and self.class_conf_thresholds:
+        ], dtype=np.float32)
+        if self.class_conf_thresholds:
             # NMS 的统一预筛阈值不得提前删掉阈值较低的类别。
-            self.confThreshold = float(self._class_thresholds.min())
+            self.confThreshold = min(confThreshold, *self.class_conf_thresholds.values())
 
     def _filter_class_confidence(self, prediction: np.ndarray) -> np.ndarray:
         """按原始最高分类筛选；不将被拒绝的框降级为第二类别。"""
@@ -92,19 +81,20 @@ class DCFuseDetector(TiledYoloInfer):
         outputs: list[np.ndarray] | list[list[np.ndarray]],
         meta: PreprocMeta | TiledPreprocMeta,
     ) -> DetectResult:
-        if not self.tiled_inference:
-            return super().post_process(outputs, meta)
         if self.class_conf_thresholds:
             outputs = [
                 [self._filter_class_confidence(tile[0]), *tile[1:]]
                 for tile in outputs
             ]
         result = super().post_process(outputs, meta)
-        if self.copper_max_aspect_ratio is None:
+        if self.copper_max_aspect_ratio is None and self.crossbeam_top_exclusion_ratio is None:
             return result
         keep = []
         for index, (box, name) in enumerate(zip(result.boxes, result.class_names)):
-            if name == "brass_plate_6":
+            if (name == "crossbeam_screw" and self.crossbeam_top_exclusion_ratio is not None
+                    and box[3] <= meta.src_shape[0] * self.crossbeam_top_exclusion_ratio):
+                continue
+            if name == "brass_plate_6" and self.copper_max_aspect_ratio is not None:
                 x1, y1, x2, y2 = box
                 if (x2 - x1) / (y2 - y1) > self.copper_max_aspect_ratio:
                     continue
