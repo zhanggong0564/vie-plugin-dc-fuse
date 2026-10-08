@@ -6,7 +6,6 @@ from math import isfinite
 import numpy as np
 
 from schemas.data_base import DetectResult
-from schemas.inference_context import PreprocMeta
 from services.inference import InferenceRunner
 from services.tiled_yolo import TiledPreprocMeta, TiledYoloInfer
 
@@ -79,7 +78,7 @@ class DCFuseDetector(TiledYoloInfer):
     def post_process(
         self,
         outputs: list[np.ndarray] | list[list[np.ndarray]],
-        meta: PreprocMeta | TiledPreprocMeta,
+        meta: TiledPreprocMeta,
     ) -> DetectResult:
         if self.class_conf_thresholds:
             outputs = [
