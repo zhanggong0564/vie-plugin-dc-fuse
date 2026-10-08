@@ -19,6 +19,7 @@ class Runner:
 
     def __init__(self, nc, rows):
         self.closed = 0
+        self.calls = 0
         self.output_infos = (TensorInfo('output0', (1, 4+nc, None), 'tensor(float)'),)
         self.prediction = np.zeros((1, 4+nc, len(rows)), dtype=np.float32)
         for i, (cid, x, y) in enumerate(rows):
@@ -26,6 +27,7 @@ class Runner:
             self.prediction[0, 4+cid, i] = .9
 
     def run(self, inputs):
+        self.calls += 1
         return [self.prediction.copy()]
 
     def close(self):
@@ -38,24 +40,22 @@ def positive_rows(beam_count=4):
             for i in range(count)]
 
 
-def api_with(rows, monkeypatch):
-    monkeypatch.setenv('DC_FUSE_TILED_INFERENCE', 'true')
-    monkeypatch.setenv('DC_FUSE_MERGED_INFERENCE', 'true')
-    legacy_rows = [(cid, 1+i*2, y) for cid, count, y in
-                   [(0, 5, 1), (9, 10, 5), (2, 4, 9), (8, 10, 13)] for i in range(count)]
-    old, new = Runner(12, legacy_rows), Runner(10, rows)
-    with patch('vie_plugin_dc_fuse.business_logic.create_inference_runner', side_effect=[old, new]):
+def api_with(rows):
+    runner = Runner(10, rows)
+    with patch('vie_plugin_dc_fuse.business_logic.create_inference_runner', return_value=runner) as factory:
         api = DCFuseDetectorAPI(MagicMock())
-    return api, old, new
+    factory.assert_called_once()
+    assert factory.call_args.args[0].onnx_path.endswith('best_v3_0_ov400.onnx')
+    return api, runner
 
 
-def request(product=DCFuseDetectorAPI.MERGED_PRODUCT_TYPE):
+def request(product='五路有熔丝盒有磁环'):
     return InputParamsBusiness(image=np.zeros((32,32,3), dtype=np.uint8), product_type=product)
 
 
 @pytest.mark.parametrize('beam_count,expected', [(0, 'FAIL'), (3, 'FAIL'), (4, 'PASS'), (5, 'FAIL')])
-def test_merged_beam_count_and_response_contract(monkeypatch, beam_count, expected):
-    api, old, new = api_with(positive_rows(beam_count), monkeypatch)
+def test_merged_beam_count_and_response_contract(beam_count, expected):
+    api, new = api_with(positive_rows(beam_count))
     try:
         result = api.detect(request()).to_dict()
         assert result['verdict'] == expected
@@ -66,11 +66,11 @@ def test_merged_beam_count_and_response_contract(monkeypatch, beam_count, expect
         assert all(len(d['coordinate'])==8 and all(0<=v<=1 for v in d['coordinate']) for d in result['detailList'])
     finally:
         api.close()
-    assert old.closed == new.closed == 1
+    assert new.closed == 1
 
 
-def test_missing_label_fails_even_with_four_positive_beams(monkeypatch):
-    api, _, _ = api_with(positive_rows()+[(3, 27, 22)], monkeypatch)
+def test_missing_label_fails_even_with_four_positive_beams():
+    api, _ = api_with(positive_rows()+[(3, 27, 22)])
     try:
         result = api.detect(request()).to_dict()
         assert result['verdict'] == 'FAIL'
@@ -81,8 +81,8 @@ def test_missing_label_fails_even_with_four_positive_beams(monkeypatch):
         api.close()
 
 
-def test_empty_merged_result_is_fail(monkeypatch):
-    api, _, _ = api_with([], monkeypatch)
+def test_empty_merged_result_is_fail():
+    api, _ = api_with([])
     try:
         result=api.detect(request()).to_dict()
         assert result['verdict']=='FAIL' and result['detailList']==[] and not result['error_msg']
@@ -90,25 +90,27 @@ def test_empty_merged_result_is_fail(monkeypatch):
         api.close()
 
 
-def test_parallel_requests_keep_other_model_and_shared_detector(monkeypatch):
-    api, old, new = api_with(positive_rows(), monkeypatch)
-    legacy = api.detector
-    params=[request(), request('五路有熔丝盒无磁环')]*10
+def test_parallel_requests_share_selected_model():
+    rows = positive_rows() + [(7, 1+i*2, 25) for i in range(10)]
+    api, runner = api_with(rows)
+    detector = api.detector
+    params = [request(), request('五路有熔丝盒无磁环')] * 10
     try:
         with ThreadPoolExecutor(max_workers=4) as pool:
-            results=list(pool.map(api.detect, params))
-        assert api.detector is legacy and api.detector.nc==12 and api.merged_detector.nc==10
-        assert all(r.verdict.value=='PASS' for r in results)
-        assert all(any(d.scene=='crossbeam_screw' for d in r.detailList)==(i%2==0)
-                   for i,r in enumerate(results))
+            results = list(pool.map(api.detect, params))
+        assert api.detector is detector and detector.nc == 10
+        assert all(r.verdict.value == 'PASS' for r in results)
+        assert all(any(d.scene == 'crossbeam_screw' for d in r.detailList) == (i % 2 == 0)
+                   for i, r in enumerate(results))
+        assert runner.calls == 20
     finally:
         api.close()
         api.close()
-    assert old.closed == new.closed == 1
+    assert runner.closed == 1
 
 
-def test_wrong_class_output_is_execution_error(monkeypatch):
-    api, _, new = api_with(positive_rows(), monkeypatch)
+def test_wrong_class_output_is_execution_error():
+    api, new = api_with(positive_rows())
     new.prediction=np.zeros((1,16,1), dtype=np.float32)
     try:
         with pytest.raises(ModelInferenceError):
@@ -117,25 +119,73 @@ def test_wrong_class_output_is_execution_error(monkeypatch):
         api.close()
 
 
-def test_merged_init_failure_closes_both_runners(monkeypatch):
-    monkeypatch.setenv('DC_FUSE_TILED_INFERENCE','true')
-    monkeypatch.setenv('DC_FUSE_MERGED_INFERENCE','true')
-    old,new=Runner(12,[]),Runner(10,[])
-    with (patch('vie_plugin_dc_fuse.business_logic.create_inference_runner', side_effect=[old,new]),
-          patch('vie_plugin_dc_fuse.business_logic.DCFuseDetector', side_effect=[MagicMock(),RuntimeError('bad merged model')]),
+def test_merged_init_failure_closes_selected_runner():
+    runner = Runner(10, [])
+    with (patch('vie_plugin_dc_fuse.business_logic.create_inference_runner', return_value=runner),
+          patch('vie_plugin_dc_fuse.business_logic.DCFuseDetector', side_effect=RuntimeError('bad merged model')),
           pytest.raises(ModelInferenceError)):
         DCFuseDetectorAPI(MagicMock())
-    assert old.closed==new.closed==1
+    assert runner.closed == 1
 
 
 @pytest.mark.parametrize('value', [-.1,1.1,float('nan'),'bad'])
 def test_invalid_merged_threshold_rejected(value):
     with pytest.raises(ValidationError):
-        DcFuseConfig(_env_file=None, merged_crossbeam_conf_threshold=value)
+        DcFuseConfig(_env_file=None, class_conf_thresholds={"crossbeam_screw": value})
 
 
-def test_merged_default_and_disable(monkeypatch):
-    cfg=DcFuseConfig(_env_file=None)
-    assert cfg.merged_inference and cfg.merged_model_path.endswith('det_yolo_v6.2_split.onnx')
-    monkeypatch.setenv('DC_FUSE_MERGED_INFERENCE','false')
-    assert not DcFuseConfig(_env_file=None).merged_inference
+@pytest.mark.parametrize('name,value', [
+    ('crossbeam_top_exclusion_ratio', -.1),
+    ('crossbeam_top_exclusion_ratio', 1.1),
+    ('crossbeam_top_exclusion_ratio', float('nan')),
+    ('crossbeam_top_exclusion_ratio', float('inf')),
+])
+def test_invalid_merged_settings_rejected(name, value):
+    with pytest.raises(ValidationError):
+        DcFuseConfig(_env_file=None, **{name: value})
+
+
+def merged_positive_rows(judge):
+    rows = []
+    counts = {
+        0: judge.ways,
+        1: judge.crossbeam_screw_count,
+        2: min(judge.metal_piece_counts) if judge.is_detect_metal_piece else 0,
+        7: judge.ways * 2 if judge.is_detect_nut else 0,
+        8: judge.ways * 2 if judge.is_detectscrew else 0,
+        9: judge.ways if judge.is_small_screw else 0,
+    }
+    for class_id, count in counts.items():
+        rows.extend((class_id, 1+i*2, 5+class_id*2) for i in range(count))
+    return rows
+
+
+@pytest.mark.parametrize('product_type', list(DCFuseDetectorAPI.SUPPORTED_TYPES))
+def test_every_product_uses_merged_model_and_configured_counts(product_type):
+    judge = DCFuseDetectorAPI.SUPPORTED_TYPES[product_type]
+    expected_beams = judge.crossbeam_screw_count
+    api, new = api_with(merged_positive_rows(judge))
+    try:
+        result = api.detect(request(product_type)).to_dict()
+        assert result['verdict'] == 'PASS'
+        assert sum(d['scene'] == 'crossbeam_screw' for d in result['detailList']) == expected_beams
+        assert not any(d['scene'].startswith(('upper_', 'lower_')) for d in result['detailList'])
+        assert new.calls >= 1 and api.detector.nc == 10
+    finally:
+        api.close()
+
+
+@pytest.mark.parametrize('product_type', [
+    name for name, judge in DCFuseDetectorAPI.SUPPORTED_TYPES.items()
+    if judge.crossbeam_screw_count
+])
+def test_merged_missing_label_fails_for_each_beam_product(product_type):
+    judge = DCFuseDetectorAPI.SUPPORTED_TYPES[product_type]
+    rows = merged_positive_rows(judge) + [(3, 27, 23)]
+    api, _ = api_with(rows)
+    try:
+        result = api.detect(request(product_type)).to_dict()
+        assert result['verdict'] == 'FAIL'
+        assert any(d['scene'] == 'no_crossbeam_screw' for d in result['detailList'])
+    finally:
+        api.close()
