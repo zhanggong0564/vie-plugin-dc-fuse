@@ -13,8 +13,7 @@ def _passing_detections(
     ways,
     *,
     metal_piece_count=4,
-    crossbeam=False,
-    lower_crossbeam=False,
+    crossbeam_count=0,
 ):
     detections = {
         "screw_1": [{}] * (ways * 2),
@@ -23,11 +22,8 @@ def _passing_detections(
         "metal_piece_4": [{}] * metal_piece_count,
         "small_screw_8": [{}] * ways,
     }
-    if crossbeam:
-        detections["upper_crossbeam_screw_9"] = [{}] * 2
-        detections["lower_crossbeam_screw_10"] = [{}] * 2
-    elif lower_crossbeam:
-        detections["lower_crossbeam_screw_10"] = [{}] * 2
+    if crossbeam_count:
+        detections["crossbeam_screw"] = [{}] * crossbeam_count
     return detections
 
 
@@ -51,7 +47,7 @@ def test_result_judge_flags_missing_items():
     [
         (
             "五路有熔丝盒有磁环",
-            _passing_detections(5, crossbeam=True),
+            _passing_detections(5, crossbeam_count=4),
         ),
         (
             "五路有熔丝盒无磁环",
@@ -75,23 +71,23 @@ def test_result_judge_flags_missing_items():
         ),
         (
             "双层五路有熔丝盒无磁环",
-            _passing_detections(5, metal_piece_count=6, lower_crossbeam=True),
+            _passing_detections(5, metal_piece_count=6, crossbeam_count=2),
         ),
         (
             "双层六路无熔丝盒无磁环",
-            _passing_detections(6, metal_piece_count=6, lower_crossbeam=True),
+            _passing_detections(6, metal_piece_count=6, crossbeam_count=2),
         ),
         (
             "双层六路有熔丝盒无磁环",
-            _passing_detections(6, metal_piece_count=6, lower_crossbeam=True),
+            _passing_detections(6, metal_piece_count=6, crossbeam_count=2),
         ),
         (
             "双层七路无熔丝盒无磁环",
-            _passing_detections(7, metal_piece_count=4, lower_crossbeam=True),
+            _passing_detections(7, metal_piece_count=4, crossbeam_count=2),
         ),
         (
             "双层七路有熔丝盒无磁环",
-            _passing_detections(7, metal_piece_count=6, lower_crossbeam=True),
+            _passing_detections(7, metal_piece_count=6, crossbeam_count=2),
         ),
     ],
 )
@@ -140,27 +136,11 @@ def test_screw_count_must_match_even_without_negative_label():
     assert judge(detections)["screw"] is False
 
 
-@pytest.mark.parametrize(
-    ("missing_label", "result_key"),
-    [
-        ("no_upper_crossbeam_screw_9", "upper_screw"),
-        ("no_lower_crossbeam_screw_10", "lower_screw"),
-    ],
-)
-def test_crossbeam_screws_are_judged_independently(missing_label, result_key):
-    judge = ResultJudge(
-        ways=5,
-        is_detect_upper_screw=True,
-        is_detect_lower_screw=True,
-    )
-    detections = _passing_detections(5, crossbeam=True)
-    detections[missing_label] = [{}]
-
-    result = judge(detections)
-
-    assert result[result_key] is False
-    other_key = "lower_screw" if result_key == "upper_screw" else "upper_screw"
-    assert result[other_key] is True
+def test_crossbeam_missing_label_rejects_correct_count():
+    judge = ResultJudge(ways=5, crossbeam_screw_count=4)
+    detections = _passing_detections(5, crossbeam_count=4)
+    detections["no_crossbeam_screw"] = [{}]
+    assert judge(detections)["crossbeam_screw"] is False
 
 
 @pytest.mark.parametrize(
@@ -208,7 +188,7 @@ def test_double_layer_seven_way_models_accept_four_or_six_metal_pieces(
     detections = _passing_detections(
         7,
         metal_piece_count=metal_piece_count,
-        lower_crossbeam=True,
+        crossbeam_count=2,
     )
 
     assert all(judge(detections).values())
@@ -248,16 +228,16 @@ def test_double_layer_models_reject_unconfigured_metal_piece_counts(
 )
 def test_double_layer_model_rules(product_type, ways):
     judge = DCFuseDetectorAPI.SUPPORTED_TYPES[product_type]
-    expected_keys = {"screw", "metal_piece", "lower_screw", "brass_plate"}
+    expected_keys = {"screw", "metal_piece", "crossbeam_screw", "brass_plate"}
     detections = _passing_detections(
         ways,
         metal_piece_count=next(iter(judge.metal_piece_counts)),
-        lower_crossbeam=True,
+        crossbeam_count=2,
     )
 
     assert set(judge(detections)) == expected_keys
 
-    for label in ("brass_plate_6", "screw_1", "lower_crossbeam_screw_10"):
+    for label in ("brass_plate_6", "screw_1", "crossbeam_screw"):
         too_few = {key: list(value) for key, value in detections.items()}
         too_few[label] = too_few[label][:-1]
         assert not all(judge(too_few).values())
@@ -271,8 +251,8 @@ def test_double_layer_model_rules(product_type, ways):
     assert judge(missing)["screw"] is False
 
     missing = {key: list(value) for key, value in detections.items()}
-    missing["no_lower_crossbeam_screw_10"] = [{}]
-    assert judge(missing)["lower_screw"] is False
+    missing["no_crossbeam_screw"] = [{}]
+    assert judge(missing)["crossbeam_screw"] is False
 
     ignored = {key: list(value) for key, value in detections.items()}
     ignored.update(
@@ -281,8 +261,6 @@ def test_double_layer_model_rules(product_type, ways):
             "no_nut2": [{}],
             "small_screw_8": [{}] * 99,
             "no_small_screw_8": [{}],
-            "upper_crossbeam_screw_9": [{}] * 99,
-            "no_upper_crossbeam_screw_9": [{}],
         }
     )
     assert all(judge(ignored).values())
