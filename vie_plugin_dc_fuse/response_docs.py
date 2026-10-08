@@ -4,12 +4,11 @@ from schemas.data_base import DetectionItem, MoMResult
 
 
 RESPONSE_NOTES = (
-    '默认五路有熔丝盒有磁环使用v6.2切图模型，横梁明细为crossbeam_screw和'
-    'no_crossbeam_screw；横梁合计必须恰好4个且无缺件标签，不单独保证上下各2个。'
-    '其他型号保留原模型和上下横梁类别规则。'
+    '全部11个型号使用best_v3_0_ov400切图模型，横梁明细使用crossbeam_screw和'
+    'no_crossbeam_screw；五路有熔丝盒有磁环要求4个，双层型号要求2个且无缺件标签。'
+    '其他型号不检查横梁数量。合并类别不区分上下。\n\n'
     '### 场景明细与判定规则\n\n明细 scene 使用检测标签（screw_1、no_screw_1、nut_2、no_nut2、small_screw_'
-    '8、no_small_screw_8、brass_plate_6、metal_piece_4、upper_crossbeam_screw_9、no_up'
-    'per_crossbeam_screw_9、lower_crossbeam_screw_10、no_lower_crossbeam_screw_10）；'
+    '8、no_small_screw_8、brass_plate_6、metal_piece_4、crossbeam_screw、no_crossbeam_screw）；'
     '同一判定项的所有检测框共用该项结论，数量不满足时即使检测框置信度很高仍为 FAIL。整体依据产品型号启用的数量和缺陷规则判定，不是对 detailLis'
     't 简单求和：缺失目标可能没有对应明细，空检测结果仍为 FAIL。name 当前为空字符串，accuracy 为目标检测置信度。示例对应六路无熔丝盒无磁'
     '环：12 个螺母、6 个铜排、4 个铁片；不通过示例缺少一个螺母。result.message 当前可能仍为“检测成功”，它表示流程完成，不能代替 ve'
