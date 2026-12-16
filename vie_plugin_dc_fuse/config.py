@@ -37,3 +37,11 @@ class DcFuseConfig(SceneSettings):
     class_conf_thresholds: DcFuseClassThresholds = Field(default_factory=DcFuseClassThresholds)
     copper_max_aspect_ratio: float = Field(default=1.0, gt=0, allow_inf_nan=False)
     crossbeam_top_exclusion_ratio: float = Field(default=0.10, ge=0, le=1, allow_inf_nan=False)
+
+
+def get_weight_paths() -> list[str]:
+    """列出当前场景部署需要的模型及元数据文件。"""
+    settings = DcFuseConfig()
+    return [
+        settings.model_path,
+    ]
