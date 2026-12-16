@@ -11,6 +11,9 @@ requires-python = ">=3.10"
 # 框架的 services/schemas/routers 由仓库根在 sys.path 上提供。
 dependencies = ["vie-framework>=2.2.8"]
 
+[project.entry-points."vie.weights"]
+dc_fuse = "vie_plugin_dc_fuse.config:get_weight_paths"
+
 [project.entry-points."vie.plugins"]
 dc_fuse = "vie_plugin_dc_fuse.plugin"
 
