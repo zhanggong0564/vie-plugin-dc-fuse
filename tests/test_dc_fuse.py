@@ -315,7 +315,9 @@ def test_business_post_process_builds_mom(api):
     # to_dict 输出形状与框架一致
     out = ctx.result.to_dict()
     assert out["status"] == "true"
+    assert out["index"] == 0
     assert set(out.keys()) == {
+        "index",
         "status",
         "verdict",
         "detailList",
