@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-28
+
+> 注：当前位于特性分支 `feat/dc-fuse-v2-arch`，尚未创建 Git tag，待合并 `main` 后打标。
+
+- 重构为 2.0 通用抽象分层架构（保持纯本地 ONNX Runtime 推理后端与完整响应示例文档）：拆分 `config.py`、`schemas.py`（继承框架 `MomRequest`）、`rules.py`（纯领域过滤与 `InspectionVerdict` 判定）、`detector.py`（继承框架 `TiledDetector` 组合 `YoloDetector`）和 `service.py`（通过 `ScenarioBase.load_runners` 托管加载与失败回滚）；路由 `DCFuseRouter` 迁移至 `MomBaseRouter`；修复 `setup.py` editable 安装跳过 Cython 编译及 `config.py`/`schemas.py` 的 Cython `cyfunction` 兼容；框架最低依赖升级至 `vie-framework>=2.4.0`。
+
 - 补充公共 MoM 结果中 index 默认为数字 0 的契约测试。
 
 - 通过 vie.weights 入口从场景配置提供部署所需的模型和元数据清单。
