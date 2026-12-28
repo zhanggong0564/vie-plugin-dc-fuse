@@ -1,7 +1,5 @@
 """MOM dc-fuse route entry point."""
 
-import os
-import re
 from typing import Any
 
 import numpy as np
@@ -62,13 +60,11 @@ class DCFuseRouter(MomBaseRouter):
             original_filename,
             fallback_product_type,
         )
-        safe_filename = BackflowService.safe_client_filename(original_filename)
-        stem = os.path.splitext(safe_filename)[0]
-        match = re.search(r"(?:^|-)(\d+)$", stem)
+        timestamp = BackflowService.extract_trailing_digits(original_filename)
         return BackflowTarget(
             scene_dir=self.detector_type,
             model_dir=target.model_dir,
-            save_stem=match.group(1) if match else target.save_stem,
+            save_stem=timestamp or target.save_stem,
         )
 
     def get_inputs(
