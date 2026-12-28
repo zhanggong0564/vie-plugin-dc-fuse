@@ -13,7 +13,7 @@ from services.scenario_registry import scenario_registry
 from utils import vision_logger
 
 from .config import DcFuseConfig
-from .detector import DCFuseDetector
+from .inference import DCFuseDetector
 from .rules import LABEL_MAPPING, judge_product
 
 
