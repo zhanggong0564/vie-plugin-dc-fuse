@@ -12,7 +12,7 @@ from services.inference import TensorInfo
 from services.scenario_registry import scenario_registry
 
 from vie_plugin_dc_fuse import plugin as dc_fuse_plugin
-from vie_plugin_dc_fuse.detector import DCFuseDetector
+from vie_plugin_dc_fuse.inference import DCFuseDetector
 from vie_plugin_dc_fuse.rules import DC_FUSE_CLASS_NAMES
 from vie_plugin_dc_fuse.service import DCFuseService
 
