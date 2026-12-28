@@ -6,7 +6,7 @@ from services.base import Detector, TiledDetector, region_box
 from services.inference import TensorInfo
 
 from vie_plugin_dc_fuse.config import DcFuseClassThresholds, DcFuseConfig
-from vie_plugin_dc_fuse.detector import DCFuseDetector
+from vie_plugin_dc_fuse.inference import DCFuseDetector
 from vie_plugin_dc_fuse.rules import DC_FUSE_CLASS_NAMES
 
 
